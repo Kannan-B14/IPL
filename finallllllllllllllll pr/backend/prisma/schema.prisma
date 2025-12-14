@@ -1,0 +1,280 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(uuid())
+  username      String   @unique
+  email         String?  @unique
+  password      String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  adminRooms    Room[]   @relation("RoomAdmin")
+  teamMembers   TeamMember[]
+  bids          Bid[]
+  retentions    Retention[]
+  rtms          RTM[]
+}
+
+
+enum RoomStatus {
+  WAITING
+  RETENTION
+  AUCTION
+  COMPLETED
+}
+
+model Team {
+  id              String   @id @default(uuid())
+  roomId          String
+  name            String
+  logo            String?
+  color           String?
+  purse           Decimal  @default(125.00) // Starting purse in Cr
+  maxRetentions   Int      @default(0)
+  maxRTMs         Int      @default(0)
+  retentionsUsed  Int      @default(0)
+  rtmsUsed        Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  room            Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  members         TeamMember[]
+  currentPlayers  Player[] @relation("CurrentTeam")
+  previousPlayers Player[] @relation("PreviousTeam")
+  bids            Bid[]
+  retentions      Retention[]
+  originalRTMs    RTM[]    @relation("OriginalTeam")
+  rtmRTMs         RTM[]    @relation("RTMTeam")
+  walletLedger    WalletLedger[]
+  matchResults    MatchResult[]
+  
+  @@index([roomId])
+}
+
+model TeamMember {
+  id              String   @id @default(uuid())
+  teamId          String
+  userId          String
+  role            TeamRole @default(MEMBER)
+  createdAt       DateTime @default(now())
+  
+  team            Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@index([userId])
+}
+
+enum TeamRole {
+  MEMBER
+  CAPTAIN
+}
+
+model Player {
+  id              String   @id @default(uuid())
+  name            String
+  role            PlayerRole
+  basePrice       Decimal
+  photo           String?
+  set             String?  // Set number (e.g., "Set 1")
+  previousTeamId  String?  // For RTM eligibility
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  previousTeam    Team?    @relation("PreviousTeam", fields: [previousTeamId], references: [id])
+  currentTeamId   String?
+  currentTeam     Team?    @relation("CurrentTeam", fields: [currentTeamId], references: [id])
+  
+  auction         Auction?
+  bids            Bid[]
+  retentions      Retention[]
+  rtms            RTM[]
+  
+  @@index([currentTeamId])
+  @@index([previousTeamId])
+}
+
+enum PlayerRole {
+  BATSMAN
+  BOWLER
+  ALL_ROUNDER
+  WICKET_KEEPER
+}
+
+model Auction {
+  id                    String   @id @default(uuid())
+  roomId                String   @unique
+  currentPlayerId       String?
+  timer                 Int      @default(30) // seconds
+  timerStatus           TimerStatus @default(PAUSED)
+  hasRetentions         Boolean  @default(false)
+  retentionSlabs        Json?    // Array of retention prices
+  retentionCompleted    Boolean  @default(false)
+  status                AuctionStatus @default(NOT_STARTED)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  
+  room                  Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  currentPlayer         Player?  @relation(fields: [currentPlayerId], references: [id])
+  bids                  Bid[]
+  
+  @@index([roomId])
+  @@index([status])
+}
+
+enum AuctionStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+}
+
+enum TimerStatus {
+  RUNNING
+  PAUSED
+  STOPPED
+}
+
+model Bid {
+  id              String   @id @default(uuid())
+  auctionId       String
+  playerId        String
+  teamId          String
+  userId          String
+  amount          Decimal
+  isWinning       Boolean  @default(false)
+  isSold          Boolean  @default(false)
+  isUndone        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  
+  auction         Auction  @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  player          Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  team            Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([auctionId])
+  @@index([playerId])
+  @@index([teamId])
+  @@index([isWinning])
+}
+
+model Retention {
+  id              String   @id @default(uuid())
+  playerId        String
+  teamId          String
+  userId          String
+  price           Decimal
+  slabIndex       Int      // Which retention slab was used
+  createdAt       DateTime @default(now())
+  
+  player          Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  team            Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([playerId, teamId])
+  @@index([teamId])
+  @@index([playerId])
+}
+
+model RTM {
+  id              String   @id @default(uuid())
+  playerId        String
+  originalTeamId  String   // Team that won the bid
+  rtmTeamId       String   // Team using RTM
+  userId          String
+  rtmPrice        Decimal
+  status          RTMStatus @default(PENDING)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  player          Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  originalTeam    Team     @relation("OriginalTeam", fields: [originalTeamId], references: [id], onDelete: Cascade)
+  rtmTeam         Team     @relation("RTMTeam", fields: [rtmTeamId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([playerId])
+  @@index([rtmTeamId])
+  @@index([status])
+}
+
+enum RTMStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+model WalletLedger {
+  id              String   @id @default(uuid())
+  teamId          String
+  transactionType TransactionType
+  amount          Decimal
+  description     String
+  relatedId       String?  // Related bid/retention/rtm id
+  createdAt       DateTime @default(now())
+  
+  team            Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  @@index([teamId])
+  @@index([createdAt])
+}
+
+enum TransactionType {
+  INITIAL
+  BID
+  RETENTION
+  RTM
+  REFUND
+}
+
+model MatchResult {
+  id              String   @id @default(uuid())
+  roomId          String
+  teamId          String
+  squadStrength   Int
+  averageRating   Decimal
+  playingXI       Json     // Array of player IDs
+  impactPlayerId  String?
+  totalSpent      Decimal
+  createdAt       DateTime @default(now())
+  
+  room            Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  team            Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  @@unique([roomId, teamId])
+  @@index([roomId])
+  @@index([teamId])
+}
+
+model Room {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  name            String
+  password        String?
+  isPublic        Boolean  @default(true)
+  maxTeams        Int      @default(10)
+  status          RoomStatus @default(WAITING)
+  adminId         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  admin           User?    @relation("RoomAdmin", fields: [adminId], references: [id])
+  teams           Team[]
+  auction         Auction?
+  matchResults    MatchResult[]
+  
+  @@index([code])
+  @@index([status])
+}
+
